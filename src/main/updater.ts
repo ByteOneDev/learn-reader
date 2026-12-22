@@ -14,6 +14,7 @@ import type { UpdateStatus } from '@shared/types'
 
 const run = promisify(execFile)
 export const RELEASES_API = 'https://api.github.com/repos/ByteOneDev/learn-reader/releases/latest'
+const DOWNLOAD_PREFIX = 'https://github.com/ByteOneDev/learn-reader/releases/download/'
 
 interface ReleaseAsset {
   name: string
@@ -125,17 +126,32 @@ export class Updater {
   }
 
   private async downloadAsset(asset: ReleaseAsset): Promise<void> {
+    // Uniquement les fichiers publiés sur la page des releases de Learn, et toujours avec leur empreinte.
+    if (!asset.browser_download_url.startsWith(DOWNLOAD_PREFIX)) throw new Error('Adresse de mise à jour inattendue : mise à jour annulée')
+    const expected = asset.digest?.replace(/^sha256:/, '')
+    if (!expected || !/^[0-9a-f]{64}$/.test(expected)) throw new Error('Empreinte de la mise à jour absente : mise à jour annulée')
     this.set({ state: 'downloading', progress: 0 })
     const res = await this.fetchFn(asset.browser_download_url, { headers: { 'User-Agent': 'Learn' } })
     if (!res.ok || !res.body) throw new Error(`Téléchargement : HTTP ${res.status}`)
     const dir = mkdtempSync(join(tmpdir(), 'learn-update-'))
+    try {
+      this.file = await this.save(res.body, dir, asset, expected, Number(res.headers.get('content-length') ?? 0))
+    } catch (e) {
+      // Téléchargement interrompu ou fichier altéré : rien ne reste dans le dossier temporaire.
+      rmSync(dir, { recursive: true, force: true })
+      throw e
+    }
+    this.set({ state: 'ready', progress: 1 })
+  }
+
+  private async save(body: ReadableStream<Uint8Array>, dir: string, asset: ReleaseAsset, expected: string, length: number): Promise<string> {
     const file = join(dir, asset.name)
     const out = createWriteStream(file)
     const hash = createHash('sha256')
-    const total = asset.size || Number(res.headers.get('content-length') ?? 0)
+    const total = asset.size || length
     let done = 0
     let last = 0
-    const reader = res.body.getReader()
+    const reader = body.getReader()
     for (;;) {
       const { value, done: end } = await reader.read()
       if (end) break
@@ -149,13 +165,8 @@ export class Updater {
     }
     await new Promise<void>((r, j) => out.end((err?: Error | null) => (err ? j(err) : r())))
     // Empreinte publiée par GitHub (« sha256:… ») : un fichier altéré n'est jamais installé.
-    const expected = asset.digest?.replace(/^sha256:/, '')
-    if (expected && hash.digest('hex') !== expected) {
-      rmSync(dir, { recursive: true, force: true })
-      throw new Error('Empreinte du téléchargement invalide : mise à jour annulée')
-    }
-    this.file = file
-    this.set({ state: 'ready', progress: 1 })
+    if (hash.digest('hex') !== expected) throw new Error('Empreinte du téléchargement invalide : mise à jour annulée')
+    return file
   }
 
   /** Installe la version téléchargée puis redémarre Learn. */

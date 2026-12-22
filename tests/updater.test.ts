@@ -9,11 +9,11 @@ const release = (digest: string): Release => ({
   tag_name: 'v0.14.0',
   html_url: 'https://github.com/ByteOneDev/learn-reader/releases/tag/v0.14.0',
   assets: [
-    { name: 'Learn-0.14.0-arm64.dmg', browser_download_url: 'https://dl/arm64.dmg', size: payload.length, digest: `sha256:${digest}` },
-    { name: 'Learn-0.14.0.dmg', browser_download_url: 'https://dl/x64.dmg', size: payload.length },
-    { name: 'Learn.Setup.0.14.0.exe', browser_download_url: 'https://dl/setup.exe', size: payload.length },
-    { name: 'Learn-0.14.0.AppImage', browser_download_url: 'https://dl/app.AppImage', size: payload.length },
-    { name: 'learn-reader_0.14.0_amd64.deb', browser_download_url: 'https://dl/app.deb', size: payload.length }
+    { name: 'Learn-0.14.0-arm64.dmg', browser_download_url: 'https://github.com/ByteOneDev/learn-reader/releases/download/v0.14.0/arm64.dmg', size: payload.length, digest: `sha256:${digest}` },
+    { name: 'Learn-0.14.0.dmg', browser_download_url: 'https://github.com/ByteOneDev/learn-reader/releases/download/v0.14.0/x64.dmg', size: payload.length, digest: `sha256:${digest}` },
+    { name: 'Learn.Setup.0.14.0.exe', browser_download_url: 'https://github.com/ByteOneDev/learn-reader/releases/download/v0.14.0/setup.exe', size: payload.length, digest: `sha256:${digest}` },
+    { name: 'Learn-0.14.0.AppImage', browser_download_url: 'https://github.com/ByteOneDev/learn-reader/releases/download/v0.14.0/app.AppImage', size: payload.length, digest: `sha256:${digest}` },
+    { name: 'learn-reader_0.14.0_amd64.deb', browser_download_url: 'https://github.com/ByteOneDev/learn-reader/releases/download/v0.14.0/app.deb', size: payload.length, digest: `sha256:${digest}` }
   ]
 })
 
@@ -52,6 +52,17 @@ describe('mise à jour automatique', () => {
     expect(s.state).toBe('error')
     expect(s.error).toMatch(/Empreinte/)
     expect((u as unknown as { file: string | null }).file).toBeNull()
+  })
+
+  it('refuse une mise à jour sans empreinte, ou venue d’ailleurs que la page des releases de Learn', async () => {
+    const noDigest = release(sha)
+    noDigest.assets = noDigest.assets.map((x) => ({ ...x, digest: null }))
+    const u1 = new Updater(fakeFetch(noDigest), '0.13.0', () => {}, opts)
+    expect(await u1.check(true)).toMatchObject({ state: 'error', error: expect.stringMatching(/Empreinte .* absente/) })
+    const elsewhere = release(sha)
+    elsewhere.assets = elsewhere.assets.map((x) => ({ ...x, browser_download_url: 'https://evil.example/Learn.dmg' }))
+    const u2 = new Updater(fakeFetch(elsewhere), '0.13.0', () => {}, opts)
+    expect(await u2.check(true)).toMatchObject({ state: 'error', error: expect.stringMatching(/Adresse/) })
   })
 
   it('ne propose rien quand l’app est à jour', async () => {

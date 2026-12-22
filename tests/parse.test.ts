@@ -74,3 +74,18 @@ describe('découverte', () => {
     expect(discoverIcons(fx('article.html'), 'https://revue.example/chappe')).toEqual(['https://revue.example/favicon.ico'])
   })
 })
+
+describe('adresses piégées dans un flux', () => {
+  it('ne garde que les adresses web (ni javascript:, ni file:)', () => {
+    const feed = parseFeed(
+      `<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><link>https://s.example/</link>
+       <item><title>A</title><link>javascript:alert(1)</link><guid>a</guid><enclosure url="file:///etc/passwd" type="audio/mpeg"/></item>
+       <item><title>B</title><link>/b</link><guid>b</guid></item></channel></rss>`,
+      'https://s.example/feed'
+    )
+    expect(feed.items[0].url).toBeUndefined()
+    expect(feed.items[0].mediaUrl).toBeUndefined()
+    expect(feed.items[0].mediaType).toBeUndefined()
+    expect(feed.items[1].url).toBe('https://s.example/b')
+  })
+})

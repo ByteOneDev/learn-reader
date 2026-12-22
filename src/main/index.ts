@@ -34,6 +34,21 @@ function send(e: LearnEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('learn:event', e)
 }
 
+/**
+ * Téléchargements du moteur (flux, pages, images, icônes, Notion) : uniquement http(s). net.fetch accepte aussi
+ * file:, et une page piégée pourrait annoncer un « flux » ou une icône pointant vers un fichier local.
+ */
+function webFetch(url: string, init?: RequestInit): Promise<Response> {
+  let protocol = ''
+  try {
+    protocol = new URL(url).protocol
+  } catch {
+    /* adresse invalide */
+  }
+  if (protocol !== 'https:' && protocol !== 'http:') return Promise.reject(new Error(`Adresse non prise en charge : ${url.slice(0, 80)}`))
+  return net.fetch(url, init)
+}
+
 function isSafeExternal(url: string): boolean {
   try {
     return ['http:', 'https:', 'mailto:'].includes(new URL(url).protocol)
@@ -402,7 +417,7 @@ app.whenReady().then(async () => {
   })
 
   const store = await openDatabase(join(app.getPath('userData'), 'learn.sqlite'))
-  core = new LearnCore(store, (url, init) => net.fetch(url, init), send, join(app.getPath('userData'), 'library'), join(app.getPath('userData'), 'offline'))
+  core = new LearnCore(store, webFetch, send, join(app.getPath('userData'), 'library'), join(app.getPath('userData'), 'offline'))
   try {
     core.moveOfflineImagesToFiles()
   } catch (e) {
@@ -411,7 +426,7 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = store.getSettings().theme
 
   sync = new ObsidianSync(core, send)
-  notion = new NotionSync(core, (url, init) => net.fetch(url, init), secretBox, send)
+  notion = new NotionSync(core, webFetch, secretBox, send)
   registerIpc()
   Menu.setApplicationMenu(buildMenu(send))
   createWindow()

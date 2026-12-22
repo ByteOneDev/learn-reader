@@ -13,6 +13,17 @@ export interface Extracted {
   siteName?: string
 }
 
+/** Adresse web absolue, ou undefined (une og:image mal formée ne doit pas faire échouer l'extraction). */
+function webUrl(href: string | undefined, base: string): string | undefined {
+  if (!href) return undefined
+  try {
+    const u = new URL(href.trim(), base)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Extrait l'article principal d'une page HTML (mode lecture), avec des liens et images absolus. */
 export function extractArticle(html: string, pageUrl: string): Extracted | null {
   const { document } = parseHTML(html)
@@ -59,7 +70,7 @@ export function extractArticle(html: string, pageUrl: string): Extracted | null 
     excerpt: article.excerpt ?? undefined,
     siteName: article.siteName ?? undefined,
     contentHtml,
-    imageUrl: ogImage ? new URL(ogImage, pageUrl).href : firstImage(contentHtml, pageUrl)
+    imageUrl: webUrl(ogImage, pageUrl) ?? firstImage(contentHtml, pageUrl)
   }
 }
 
