@@ -14,9 +14,16 @@ Direction graphique inspirée de [Reeder](https://reederapp.com) (2024), avec sa
 | Livre EPUB | PDF surligné |
 | ![](docs/screenshots/livre-epub.png) | ![](docs/screenshots/livre-pdf.png) |
 
+## Nouveautés de la v0.16
+
+- **Beaucoup plus rapide** : nouveau moteur de base de données (SQLite intégré). Marquer un article ne fige plus l'app (~650 ms → ~1 ms), la mémoire utilisée passe d'environ 480 à 70 Mo, la recherche est quatre fois plus rapide, et l'écoute d'un podcast ne provoque plus de micro-gels. Chaque modification est enregistrée aussitôt : rien n'est perdu en cas de plantage. La bibliothèque existante est reprise telle quelle (copie de sécurité `learn.sqlite.avant-v0.16.bak` au premier lancement).
+- **Lecture hors ligne plus légère** : les images des articles prêts hors ligne sont rangées dans des fichiers à part ; la base fond (273 → 99 Mo dans nos essais).
+- **Sources conseillées** dans le bouton **+** (prévue pour la v0.15.2, jamais publiée) : d'après les catégories que tu suis déjà, abonnement en un clic sans fermer la fenêtre ; en Politique et Géopolitique, les orientations que tu lis le moins passent devant. Taper un nom (« histoire », « micode ») cherche aussi dans le catalogue.
+- **Sécurité** (audit complet, détail dans `docs/AUDIT-2026-12.md`) : une mise à jour sans empreinte SHA-256 ou venue d'ailleurs que la page des releases est refusée ; une page ou un flux piégé ne peut plus faire lire un fichier de l'ordinateur ; les liens `javascript:` ou `file:` des flux sont ignorés ; noms de fichiers Obsidian valides sur Windows. Dépendances à jour, dont Electron 45.8 et le nettoyeur HTML des articles.
+- **Corrections** : une image d'aperçu mal formée n'empêche plus d'extraire le texte complet d'une page ; un épisode n'est plus annoncé « audio » sans fichier valide.
+
 ## Nouveautés de la v0.15
 
-- **v0.15.2** : le bouton **+** propose des sources conseillées d'après les catégories que tu suis déjà (la plus suivie d'abord, en mélangeant sites, vidéos, podcasts et forums), abonnement en un clic sans fermer la fenêtre ; en Politique et Géopolitique, les orientations que tu lis le moins passent devant. Taper un nom (« histoire », « micode ») cherche aussi dans le catalogue.
 - **v0.15.1** : au premier lancement (et dans le catalogue), choisir un thème coche toutes ses sources, les plus pointues comprises (Micode avec Tech…) ; on décoche ce qui n'intéresse pas.
 - **Rechercher partout** : touche **/** ou loupe en haut de la barre latérale. Articles, livres, vidéos, podcasts, surlignages et notes, texte complet compris, sans tenir compte des accents ni des majuscules ; les mots trouvés sont surlignés dans l'extrait ; ↑ ↓ et Entrée pour ouvrir. La recherche de la liste utilise le même index.
 - **Lecture hors ligne** : les articles Plus tard, Signets et Favoris sont préparés en arrière-plan (texte complet et images, jusqu'à 6 Mo par article) ; un nuage coché sur la carte indique qu'ils sont prêts. Sans connexion, un bandeau le signale et ces articles restent lisibles. *Réglages → Lecture hors ligne*.
