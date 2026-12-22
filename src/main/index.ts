@@ -214,7 +214,7 @@ function registerIpc(): void {
     updateSource: (id: string, patch: { title?: string; category?: string }) => core.store.updateSource(id, patch),
     removeSource: (id: string) => core.removeSource(id),
     listItems: (q: Parameters<typeof core.store.listItems>[0]) => core.store.listItems(q),
-    getItem: (id: string) => core.store.getItem(id),
+    getItem: (id: string) => core.getItem(id),
     updateItem: (id: string, patch: Parameters<typeof core.store.updateItem>[1]) => {
       const item = core.store.updateItem(id, patch)
       if (patch.tags) touch(id)
@@ -401,9 +401,13 @@ app.whenReady().then(async () => {
     cb({ requestHeaders: details.requestHeaders })
   })
 
-  const wasm = readFileSync(require.resolve('sql.js/dist/sql-wasm.wasm'))
-  const store = await openDatabase(join(app.getPath('userData'), 'learn.sqlite'), wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer)
-  core = new LearnCore(store, (url, init) => net.fetch(url, init), send, join(app.getPath('userData'), 'library'))
+  const store = await openDatabase(join(app.getPath('userData'), 'learn.sqlite'))
+  core = new LearnCore(store, (url, init) => net.fetch(url, init), send, join(app.getPath('userData'), 'library'), join(app.getPath('userData'), 'offline'))
+  try {
+    core.moveOfflineImagesToFiles()
+  } catch (e) {
+    console.warn('Déplacement des articles hors ligne :', (e as Error).message)
+  }
   nativeTheme.themeSource = store.getSettings().theme
 
   sync = new ObsidianSync(core, send)

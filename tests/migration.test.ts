@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import initSqlJs from 'sql.js'
 import { describe, expect, it } from 'vitest'
-import { openDatabase } from '../src/main/db'
+import { openDatabase, PRE_WAL_BACKUP_SUFFIX } from '../src/main/db'
 
 // Une base telle que la laissait la v0.14 (avant la recherche plein texte et le hors ligne), avec des données :
 // la nouvelle version doit l'ouvrir, construire l'index et tout retrouver.
@@ -32,5 +32,31 @@ describe('mise à niveau d’une base existante', () => {
     expect(store.getItem('a')?.offlineAt).toBeUndefined()
     expect(store.listItems({ view: { type: 'home' } })).toHaveLength(1)
     store.close()
+  })
+
+  it('ouvre une base écrite par sql.js (v0.15), en garde une copie, puis écrit chaque modification aussitôt', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'learn-wal-')), 'learn.sqlite')
+    // Base au format de la v0.15 : écrite entière par sql.js.
+    const SQL = await initSqlJs()
+    const old = new SQL.Database()
+    old.run("CREATE TABLE legacy (x); INSERT INTO legacy VALUES ('ancien');")
+    writeFileSync(file, Buffer.from(old.export()))
+    old.close()
+
+    const store = await openDatabase(file)
+    expect(existsSync(file + PRE_WAL_BACKUP_SUFFIX)).toBe(true)
+    const now = Date.now()
+    store.insertSource({ id: 's', kind: 'rss', title: 'Revue', url: 'https://r.example/feed', createdAt: now })
+    store.insertItems([{ id: 'a', sourceId: 's', guid: 'a', title: 'Article', publishedAt: now, fetchedAt: now }])
+    store.updateItem('a', { favorite: true })
+    // Sans flush ni fermeture (plantage) : une seconde connexion voit déjà tout.
+    const other = await openDatabase(file)
+    expect(other.getItem('a')).toMatchObject({ favorite: true })
+    other.close()
+    store.close()
+    // La copie de sécurité n'est faite qu'une fois.
+    const again = await openDatabase(file)
+    expect(again.listSources()).toHaveLength(1)
+    again.close()
   })
 })

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { basename, extname, join, relative, sep } from 'node:path'
 import type { Board, BoardMode, BookFormat, Cue, FilterPreview, Highlight, LinkedBoard, Item, LearnEvent, NewBoardNode, NewSource, RefreshResult, ResolvedInput, Source, TocEntry } from '@shared/types'
@@ -40,8 +40,55 @@ export class LearnCore {
     private fetchFn: FetchFn,
     private emit: (e: LearnEvent) => void = () => {},
     /** Dossier où sont copiés les livres importés. */
-    private libraryDir = ''
+    private libraryDir = '',
+    /**
+     * Dossier des versions hors ligne avec images intégrées. Elles restent hors de la base : intégrées à
+     * celle-ci, chaque modification réécrivait des centaines de Mo et l'index de recherche gonflait d'autant.
+     */
+    private offlineDir = ''
   ) {}
+
+  private offlinePath(id: string): string {
+    return join(this.offlineDir, `${id}.html`)
+  }
+
+  /** Un article, avec sa version hors ligne (images comprises) quand elle a été préparée. */
+  getItem(id: string): Item | null {
+    const item = this.store.getItem(id)
+    if (item?.offlineAt && this.offlineDir) {
+      try {
+        item.fullHtml = readFileSync(this.offlinePath(id), 'utf8')
+      } catch {
+        /* pas d'images intégrées : le texte complet de la base suffit */
+      }
+    }
+    return item
+  }
+
+  /**
+   * Bases des versions 0.15 : les images hors ligne étaient intégrées à la base. On les déplace une fois vers
+   * des fichiers, puis on compacte la base. Renvoie le nombre d'articles déplacés.
+   */
+  moveOfflineImagesToFiles(): number {
+    if (!this.offlineDir) return 0
+    const list = this.store.offlineWithEmbeddedImages()
+    if (!list.length) return 0
+    mkdirSync(this.offlineDir, { recursive: true })
+    for (const { id, html } of list) {
+      writeFileSync(this.offlinePath(id), html, 'utf8')
+      this.store.setFullHtml(id, stripEmbeddedImages(html))
+    }
+    this.store.compact()
+    return list.length
+  }
+
+  /** Supprime les versions hors ligne des articles qui n'existent plus (purgés, source supprimée). */
+  private cleanOfflineFiles(): void {
+    if (!this.offlineDir || !existsSync(this.offlineDir)) return
+    const files = readdirSync(this.offlineDir).filter((f) => f.endsWith('.html'))
+    const alive = this.store.existingItemIds(files.map((f) => f.slice(0, -5)))
+    for (const f of files) if (!alive.has(f.slice(0, -5))) rmSync(join(this.offlineDir, f), { force: true })
+  }
 
   // ── Sources ───────────────────────────────────────────────────────────────
 
@@ -276,6 +323,7 @@ export class LearnCore {
       const cited = this.store.boardItemIds()
       this.store.prune(Date.now() - PRUNE_AFTER_MS, cited)
       this.store.pruneYoutubeBefore(startOfYear(), cited)
+      this.cleanOfflineFiles()
     }
     this.emit({ type: 'refresh-finished', result })
     this.emit({ type: 'items-changed' })
@@ -306,8 +354,15 @@ export class LearnCore {
             // Un lien enregistré a déjà son texte complet (extrait à l'enregistrement).
             const saved = this.store.getSource(item.sourceId)?.kind === 'links' ? item.contentHtml : undefined
             const html = item.fullHtml ?? saved ?? (await fetchArticle(this.fetchFn, item.url!)).contentHtml
-            const final = withImages ? (await embedImages(this.fetchFn, html, item.url!, item.imageUrl)).html : html
-            this.store.setOffline(item.id, final)
+            // Images intégrées dans un fichier à part ; la base ne garde que le texte (indexé pour la recherche).
+            if (withImages && this.offlineDir) {
+              const embedded = await embedImages(this.fetchFn, html, item.url!, item.imageUrl)
+              if (embedded.images) {
+                mkdirSync(this.offlineDir, { recursive: true })
+                writeFileSync(this.offlinePath(item.id), embedded.html, 'utf8')
+              }
+            }
+            this.store.setOffline(item.id, html)
             done++
           } catch {
             this.store.setOffline(item.id, undefined, false)
@@ -660,6 +715,11 @@ export class LearnCore {
 
 export function hashText(text: string): string {
   return createHash('sha1').update(text.replace(/\r\n/g, '\n')).digest('hex')
+}
+
+/** Retire les images intégrées (data:) d'un HTML : elles vivent dans la version hors ligne, pas dans la base. */
+export function stripEmbeddedImages(html: string): string {
+  return html.replace(/<img\b[^>]*\ssrc=(["'])data:image\/[^"']*\1[^>]*>/gi, '')
 }
 
 async function pool<T>(list: T[], size: number, fn: (t: T) => Promise<void>): Promise<void> {
