@@ -93,7 +93,7 @@ function Canvas({ board }: { board: Board }): React.JSX.Element {
       setNodes(f.nodes)
       setEdges(f.edges)
       setReady(true)
-      requestAnimationFrame(() => flow.fitView({ padding: 0.2, maxZoom: 1.1 }))
+      requestAnimationFrame(() => flow.fitView({ padding: '8%', maxZoom: 1.1 }))
     })
     return () => {
       alive = false
@@ -150,7 +150,7 @@ function Canvas({ board }: { board: Board }): React.JSX.Element {
       setNodes(ns.map((n) => ({ ...n, position: pos.get(n.id) ?? n.position })))
       setTimeout(() => {
         setAnimating(false)
-        flow.fitView({ padding: 0.2, maxZoom: 1.1, duration: 400 })
+        flow.fitView({ padding: '8%', maxZoom: 1.1, duration: 400 })
       }, 380)
     },
     [flow, setNodes]
@@ -235,7 +235,8 @@ function Canvas({ board }: { board: Board }): React.JSX.Element {
     if (m === 'mindmap') relayout()
   }
 
-  const colorMode = theme === 'system' ? 'system' : theme
+  // xyflow suit le thème du système ; on ne force que lorsqu'un thème clair ou sombre est choisi.
+  const forceColorMode = theme === 'system' ? undefined : theme
   const exclude = new Set(nodes.map((n) => n.data.node.highlightId).filter((x): x is string => !!x))
 
   return (
@@ -296,7 +297,7 @@ function Canvas({ board }: { board: Board }): React.JSX.Element {
             onConnect={onConnect}
             onConnectEnd={onConnectEnd}
             onEdgeClick={(e, edge) => setEdgeMenu({ id: edge.id, x: e.clientX, y: e.clientY })}
-            colorMode={colorMode}
+            forceColorMode={forceColorMode}
             deleteKeyCode={['Backspace', 'Delete']}
             minZoom={0.15}
             maxZoom={2}
