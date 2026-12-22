@@ -9,7 +9,8 @@ function fakeSupabase() {
   const users = new Map<string, { id: string; password: string }>()
   const rows = new Map<string, { kind: string; key: string; data: unknown; deleted: boolean; updated_at: number; device?: string; server_at: string; user: string }>()
   let clock = Date.parse('2026-11-04T10:00:00Z')
-  const tick = (): string => new Date((clock += 10)).toISOString()
+  // Écritures rapprochées (1 ms) : un gros envoi tient dans la marge de 2 s de la relève.
+  const tick = (): string => new Date((clock += 1)).toISOString()
   const tokens = new Map<string, string>()
   const session = (id: string, email: string): Record<string, unknown> => {
     const t = `tok_${id}_${tokens.size}`
@@ -48,7 +49,11 @@ function fakeSupabase() {
     if (u.pathname === '/rest/v1/learn_records') {
       const after = (u.searchParams.get('server_at') ?? 'gt.1970').slice(3)
       const limit = Number(u.searchParams.get('limit') ?? 1000)
-      const list = [...rows.values()].filter((r) => r.user === user && r.server_at > after).sort((a, b) => a.server_at.localeCompare(b.server_at)).slice(0, limit)
+      const offset = Number(u.searchParams.get('offset') ?? 0)
+      const list = [...rows.values()]
+        .filter((r) => r.user === user && r.server_at > after)
+        .sort((a, b) => a.server_at.localeCompare(b.server_at) || a.kind.localeCompare(b.kind) || a.key.localeCompare(b.key))
+        .slice(offset, offset + limit)
       return json(list.map(({ user: _u, ...r }) => r))
     }
     return json({ message: 'not found' }, 404)
@@ -62,10 +67,10 @@ ${Array.from({ length: n }, (_, i) => `<item><title>Article ${i + 1}</title><lin
 const box = { encrypt: (s: string) => `b64:${Buffer.from(s).toString('base64')}`, decrypt: (s: string) => Buffer.from(s.slice(4), 'base64').toString() }
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-async function device(server: ReturnType<typeof fakeSupabase>, items: number) {
+async function device(server: ReturnType<typeof fakeSupabase>, items: number, pageSize = 1000) {
   const store = await openDatabase(null)
   const core = new LearnCore(store, async () => new Response(RSS(items)))
-  const cloud = new CloudSync(core, server.fetchFn, box)
+  const cloud = new CloudSync(core, server.fetchFn, box, () => {}, pageSize)
   return { store, core, cloud }
 }
 
@@ -147,5 +152,19 @@ describe('synchronisation entre appareils (Supabase)', () => {
     await expect(B.cloud.connect({ ...ACCOUNT, password: 'faux' })).rejects.toThrow(/Invalid login/)
     expect(B.cloud.status().connected).toBe(false)
     expect(itemKey('https://a/feed', 'g')).toContain('g')
+  })
+
+  it('relève tout un gros envoi, même écrit en moins de 2 secondes (plusieurs pages)', async () => {
+    const server = fakeSupabase()
+    const A = await device(server, 30)
+    const source = await A.core.addSource({ input: 'https://r.example/feed.xml' })
+    for (let i = 1; i <= 30; i++) A.store.updateItem(A.store.findItemByGuid(source.id, `g${i}`)!.id, { later: true })
+    await A.cloud.connect({ ...ACCOUNT, create: true })
+    expect(server.rows.size).toBe(31)
+    // Pages de 7 : cinq pages, toutes dans la même fenêtre de 2 s.
+    const B = await device(server, 30, 7)
+    await B.cloud.connect(ACCOUNT)
+    const src = B.store.findSourceByUrl(source.url)!
+    for (let i = 1; i <= 30; i++) expect(B.store.findItemByGuid(src.id, `g${i}`)).toMatchObject({ later: true })
   })
 })

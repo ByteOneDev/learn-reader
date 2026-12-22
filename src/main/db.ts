@@ -1,5 +1,5 @@
-import initSqlJs, { type Database, type SqlValue } from 'sql.js'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { SearchResults, Board, BoardSummary, Counts, Highlight, HighlightWithItem, Item, ItemQuery, ReadingBalance, Settings, Source, View } from '@shared/types'
 import { DEFAULT_SETTINGS } from '@shared/types'
@@ -7,8 +7,12 @@ import { normalize, type SourceFilter } from '@shared/filters'
 import { ftsQuery, HIT_CLOSE, HIT_OPEN } from '@shared/search'
 import { boardItemIds, boardSize } from '@shared/boardExport'
 
-// SQLite compilé en WebAssembly (sql.js) : aucun module natif à recompiler pour Mac, Windows et Linux.
-// La base vit en mémoire et est écrite sur disque (écriture atomique) peu après chaque modification.
+// SQLite intégré à Electron (node:sqlite) : aucun module natif à recompiler pour Mac, Windows et Linux.
+// La base est un fichier SQLite ordinaire en mode WAL : chaque modification n'écrit que ce qui change.
+// (Jusqu'à la v0.15, sql.js gardait toute la base en mémoire et la réécrivait entière à chaque modification ;
+// le fichier est au même format et s'ouvre tel quel.)
+
+type SqlValue = SQLInputValue | boolean | undefined
 
 const MIGRATIONS = [
   `CREATE TABLE sources (
@@ -130,21 +134,36 @@ export interface SyncState {
 
 type Row = Record<string, SqlValue>
 
-export async function openDatabase(file: string | null, wasmBinary?: ArrayBuffer): Promise<Store> {
-  const SQL = await initSqlJs(wasmBinary ? { wasmBinary } : undefined)
-  const data = file && existsSync(file) ? readFileSync(file) : undefined
-  const db = new SQL.Database(data)
+/** Sauvegarde laissée à côté de la base lors de son premier passage au nouveau moteur (v0.16). */
+export const PRE_WAL_BACKUP_SUFFIX = '.avant-v0.16.bak'
+
+export async function openDatabase(file: string | null): Promise<Store> {
+  if (file) mkdirSync(dirname(file), { recursive: true })
+  const db = new DatabaseSync(file ?? ':memory:')
+  if (file) {
+    // Premier lancement avec ce moteur : copie de sécurité de la base écrite par sql.js, avant toute migration.
+    const mode = (db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode
+    if (mode !== 'wal' && existsSync(file) && !existsSync(file + PRE_WAL_BACKUP_SUFFIX)) {
+      const tables = (db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number }).n
+      if (tables) copyFileSync(file, file + PRE_WAL_BACKUP_SUFFIX)
+    }
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
+  }
   return new Store(db, file)
 }
 
+/** node:sqlite n'accepte ni booléens ni undefined : 1/0 et NULL, comme le faisait sql.js. */
+const bind = (params: SqlValue[]): SQLInputValue[] => params.map((v) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v))
+
 export class Store {
-  private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private statements = new Map<string, StatementSync>()
+  private depth = 0
 
   constructor(
-    private db: Database,
+    private db: DatabaseSync,
     private file: string | null
   ) {
-    db.run('PRAGMA foreign_keys = ON')
+    db.exec('PRAGMA foreign_keys = ON')
     this.migrate()
   }
 
@@ -153,73 +172,68 @@ export class Store {
   private migrate(): void {
     const version = (this.one('PRAGMA user_version')?.user_version as number) ?? 0
     for (let v = version; v < MIGRATIONS.length; v++) {
-      this.db.run('BEGIN')
+      this.db.exec('BEGIN')
       try {
-        this.db.run(MIGRATIONS[v])
-        this.db.run(`PRAGMA user_version = ${v + 1}`)
-        this.db.run('COMMIT')
+        this.db.exec(MIGRATIONS[v])
+        this.db.exec(`PRAGMA user_version = ${v + 1}`)
+        this.db.exec('COMMIT')
       } catch (e) {
         // Échec : la base reste à la version précédente, intacte, au lieu d'une transaction laissée ouverte.
-        this.db.run('ROLLBACK')
+        this.db.exec('ROLLBACK')
         throw new Error(`Mise à jour de la base (étape ${v + 1}) impossible : ${(e as Error).message}`)
       }
     }
-    if (version < MIGRATIONS.length) this.scheduleSave()
+  }
+
+  /** Requêtes préparées une fois et réutilisées (les listes de taille variable ne sont pas gardées). */
+  private statement(sql: string): StatementSync {
+    let stmt = this.statements.get(sql)
+    if (!stmt) {
+      stmt = this.db.prepare(sql)
+      if (this.statements.size > 400) this.statements.clear()
+      this.statements.set(sql, stmt)
+    }
+    return stmt
   }
 
   private all(sql: string, params: SqlValue[] = []): Row[] {
-    const stmt = this.db.prepare(sql)
-    try {
-      stmt.bind(params)
-      const rows: Row[] = []
-      while (stmt.step()) rows.push(stmt.getAsObject() as Row)
-      return rows
-    } finally {
-      stmt.free()
-    }
+    return this.statement(sql).all(...bind(params)) as Row[]
   }
 
   private one(sql: string, params: SqlValue[] = []): Row | undefined {
-    return this.all(sql, params)[0]
+    return this.statement(sql).get(...bind(params)) as Row | undefined
   }
 
   private run(sql: string, params: SqlValue[] = []): number {
-    this.db.run(sql, params)
-    this.scheduleSave()
-    return this.db.getRowsModified()
+    return Number(this.statement(sql).run(...bind(params)).changes)
   }
 
+  /** Transaction ; imbriquée dans une autre, elle en fait simplement partie. */
   transaction<T>(fn: () => T): T {
-    this.db.run('BEGIN')
+    if (this.depth > 0) return fn()
+    this.db.exec('BEGIN')
+    this.depth++
     try {
       const out = fn()
-      this.db.run('COMMIT')
+      this.db.exec('COMMIT')
       return out
     } catch (e) {
-      this.db.run('ROLLBACK')
+      this.db.exec('ROLLBACK')
       throw e
+    } finally {
+      this.depth--
     }
   }
 
-  private scheduleSave(): void {
-    if (!this.file || this.saveTimer) return
-    this.saveTimer = setTimeout(() => this.flush(), 800)
-  }
-
+  /** Chaque modification est déjà sur disque (journal WAL) ; on reporte le journal dans la base. */
   flush(): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer)
-    this.saveTimer = null
-    if (!this.file) return
-    mkdirSync(dirname(this.file), { recursive: true })
-    const tmp = this.file + '.tmp'
-    writeFileSync(tmp, Buffer.from(this.db.export()))
-    renameSync(tmp, this.file)
-    // export() rouvre la base en interne et réinitialise les PRAGMA : on réactive les clés étrangères.
-    this.db.run('PRAGMA foreign_keys = ON')
+    if (this.file && this.db.isOpen) this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   }
 
   close(): void {
+    if (!this.db.isOpen) return
     this.flush()
+    this.statements.clear()
     this.db.close()
   }
 
@@ -625,7 +639,35 @@ export class Store {
     ).map((r) => this.toItem(r, []))
   }
 
-  /** Enregistre la version hors ligne (texte complet avec images) d'un article. */
+  /** Articles hors ligne préparés par la v0.15, dont les images étaient intégrées à la base. */
+  offlineWithEmbeddedImages(): { id: string; html: string }[] {
+    return this.all("SELECT id, full_html FROM items WHERE offline_at > 0 AND full_html LIKE '%src=\"data:image/%'").map((r) => ({
+      id: r.id as string,
+      html: r.full_html as string
+    }))
+  }
+
+  setFullHtml(id: string, html: string): void {
+    this.run('UPDATE items SET full_html = ? WHERE id = ?', [html, id])
+  }
+
+  /** Parmi `ids`, ceux qui existent encore. */
+  existingItemIds(ids: string[]): Set<string> {
+    const out = new Set<string>()
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500)
+      for (const r of this.all(`SELECT id FROM items WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk)) out.add(r.id as string)
+    }
+    return out
+  }
+
+  /** Compacte la base (place libérée par de grosses suppressions) et l'enregistre. */
+  compact(): void {
+    this.db.exec('VACUUM')
+    this.flush()
+  }
+
+  /** Enregistre la version hors ligne (texte complet, sans les images intégrées) d'un article. */
   setOffline(id: string, fullHtml: string | undefined, ok = true): void {
     if (fullHtml !== undefined) this.run('UPDATE items SET full_html = ? WHERE id = ?', [fullHtml, id])
     // 0 : échec (page inaccessible, payante…) ; on ne réessaie pas à chaque actualisation.

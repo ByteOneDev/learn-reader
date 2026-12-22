@@ -85,6 +85,15 @@ try {
   await w.keyboard.press('Escape')
   step('réglages et raccourcis')
 
+  // 3 bis. Mind map (xyflow) : le board s'ouvre et une note s'ajoute sur le canevas.
+  current = 'mind map'
+  await w.locator('.nav-row').filter({ hasText: /Nouveau board|New board/ }).click()
+  await w.locator('.menu button').filter({ hasText: /Mind map/ }).click()
+  await w.locator('.react-flow').waitFor({ timeout: 15_000 })
+  await w.locator('.board-top button').filter({ hasText: /Note/ }).first().click()
+  await w.locator('.react-flow__node').first().waitFor({ timeout: 5000 })
+  step('mind map')
+
   // 4. Schéma Excalidraw (chargé à la demande, polices servies par l'app).
   current = 'schéma Excalidraw'
   await w.locator('.nav-row').filter({ hasText: /Nouveau board|New board/ }).click()

@@ -67,5 +67,10 @@ describe('export Markdown', () => {
   it('produit des noms de fichiers sûrs', () => {
     expect(safeFileName('Pourquoi ? / Comment : « réseau » #1')).toBe('Pourquoi Comment « réseau » 1')
     expect(safeFileName('???')).toBe('Sans titre')
+    expect(safeFileName('CON')).toBe('CON (note)')
+    expect(safeFileName('Fin de phrase...')).toBe('Fin de phrase')
+    expect(safeFileName('.env secret')).toBe('env secret')
+    expect(safeFileName('Titre\u0007 avec\tcontrôle')).toBe('Titre avec contrôle')
+    expect(safeFileName('..')).toBe('Sans titre')
   })
 })

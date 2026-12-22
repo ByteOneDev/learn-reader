@@ -36,6 +36,21 @@ function send(e: LearnEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('learn:event', e)
 }
 
+/**
+ * Téléchargements du moteur (flux, pages, images, icônes, Notion) : uniquement http(s). net.fetch accepte aussi
+ * file:, et une page piégée pourrait annoncer un « flux » ou une icône pointant vers un fichier local.
+ */
+function webFetch(url: string, init?: RequestInit): Promise<Response> {
+  let protocol = ''
+  try {
+    protocol = new URL(url).protocol
+  } catch {
+    /* adresse invalide */
+  }
+  if (protocol !== 'https:' && protocol !== 'http:') return Promise.reject(new Error(`Adresse non prise en charge : ${url.slice(0, 80)}`))
+  return net.fetch(url, init)
+}
+
 function isSafeExternal(url: string): boolean {
   try {
     return ['http:', 'https:', 'mailto:'].includes(new URL(url).protocol)
@@ -233,7 +248,7 @@ function registerIpc(): void {
       if (url) cloud.touchSource(url)
     },
     listItems: (q: Parameters<typeof core.store.listItems>[0]) => core.store.listItems(q),
-    getItem: (id: string) => core.store.getItem(id),
+    getItem: (id: string) => core.getItem(id),
     updateItem: (id: string, patch: Parameters<typeof core.store.updateItem>[1]) => {
       const item = core.store.updateItem(id, patch)
       if (patch.tags) touch(id)
@@ -458,14 +473,18 @@ app.whenReady().then(async () => {
     cb({ requestHeaders: details.requestHeaders })
   })
 
-  const wasm = readFileSync(require.resolve('sql.js/dist/sql-wasm.wasm'))
-  const store = await openDatabase(join(app.getPath('userData'), 'learn.sqlite'), wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer)
-  core = new LearnCore(store, (url, init) => net.fetch(url, init), send, join(app.getPath('userData'), 'library'))
+  const store = await openDatabase(join(app.getPath('userData'), 'learn.sqlite'))
+  core = new LearnCore(store, webFetch, send, join(app.getPath('userData'), 'library'), join(app.getPath('userData'), 'offline'))
+  try {
+    core.moveOfflineImagesToFiles()
+  } catch (e) {
+    console.warn('Déplacement des articles hors ligne :', (e as Error).message)
+  }
   nativeTheme.themeSource = store.getSettings().theme
 
   sync = new ObsidianSync(core, send)
-  notion = new NotionSync(core, (url, init) => net.fetch(url, init), secretBox, send)
-  cloud = new CloudSync(core, (url, init) => net.fetch(url, init), secretBox, send)
+  notion = new NotionSync(core, webFetch, secretBox, send)
+  cloud = new CloudSync(core, webFetch, secretBox, send)
   registerIpc()
   Menu.setApplicationMenu(buildMenu(send))
   createWindow()

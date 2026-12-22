@@ -53,4 +53,6 @@ begin
 end;
 $$;
 
+-- Seuls les comptes connectés peuvent envoyer (les fonctions sont exécutables par tous par défaut).
+revoke execute on function public.learn_push(jsonb) from public, anon;
 grant execute on function public.learn_push(jsonb) to authenticated;

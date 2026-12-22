@@ -109,10 +109,14 @@ export function mergeWithExisting(generated: string, existing: string | null): s
 
 export function safeFileName(title: string): string {
   const cleaned = title
-    .replace(/[\\/:*?"<>|#^[\]]/g, ' ')
+    // Caractères interdits sur Windows ou spéciaux pour Obsidian, et caractères de contrôle.
+    .replace(/[\\/:*?"<>|#^[\]\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120)
-    .trim()
-  return cleaned || 'Sans titre'
+    // Ni point ni espace en fin de nom (refusés par Windows), ni point au début (fichier caché).
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+  if (!cleaned) return 'Sans titre'
+  // Noms réservés par Windows, même suivis d'une extension (CON.md, nul.canvas…).
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned) ? `${cleaned} (note)` : cleaned
 }

@@ -81,3 +81,12 @@ describe('images intégrées (hors ligne)', () => {
     expect(isPh(`data:image/svg+xml;base64,${'A'.repeat(4000)}`)).toBe(true)
   })
 })
+
+describe('image d’aperçu mal formée', () => {
+  it('n’empêche pas l’extraction du texte', () => {
+    const html = `<html><head><meta property="og:image" content="http://[bad"><title>T</title></head><body><article><h1>T</h1><p>${'Du texte. '.repeat(80)}</p></article></body></html>`
+    const ex = extractArticle(html, 'https://s.example/a')!
+    expect(ex.contentHtml).toContain('Du texte')
+    expect(ex.imageUrl).toBeUndefined()
+  })
+})

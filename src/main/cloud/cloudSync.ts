@@ -18,7 +18,6 @@ import type { SecretBox } from '../notion/notionSync'
 
 const PUSH_DELAY = 3000
 const POLL_MS = 60_000
-const PAGE = 1000
 const ORDER: Record<CloudKind, number> = { source: 0, item: 1, highlight: 2, board: 3 }
 const SEP = '\u001f'
 
@@ -72,7 +71,9 @@ export class CloudSync {
     private core: LearnCore,
     private fetchFn: FetchFn,
     private box: SecretBox,
-    private emit: (e: LearnEvent) => void = () => {}
+    private emit: (e: LearnEvent) => void = () => {},
+    /** Taille des pages de relève (réduite dans les tests). */
+    private pageSize = 1000
   ) {}
 
   // ── Compte ────────────────────────────────────────────────────────────────
@@ -294,11 +295,17 @@ export class CloudSync {
 
   private async pull(): Promise<number> {
     let applied = 0
-    for (;;) {
-      const since = this.store.getSettings().cloudLastPull
-      // Petit recouvrement : deux écritures dans la même milliseconde ne se perdent pas (les doublons sont ignorés).
-      const after = since ? new Date(Date.parse(since) - 2000).toISOString() : '1970-01-01T00:00:00Z'
-      const res = await this.rest(`learn_records?select=kind,key,data,deleted,updated_at,device,server_at&server_at=gt.${encodeURIComponent(after)}&order=server_at.asc&limit=${PAGE}`)
+    const since = this.store.getSettings().cloudLastPull
+    // Petit recouvrement : deux écritures dans la même milliseconde ne se perdent pas (les doublons sont ignorés).
+    const after = since ? new Date(Date.parse(since) - 2000).toISOString() : '1970-01-01T00:00:00Z'
+    let newest = since
+    // Pages successives à partir du même point de départ : avec un point de départ recalculé à chaque page,
+    // plus d'une page écrite dans les mêmes 2 secondes (premier envoi d'un appareil) revenait en boucle
+    // et la suite n'arrivait jamais.
+    for (let offset = 0; ; offset += this.pageSize) {
+      const res = await this.rest(
+        `learn_records?select=kind,key,data,deleted,updated_at,device,server_at&server_at=gt.${encodeURIComponent(after)}&order=server_at.asc,kind.asc,key.asc&limit=${this.pageSize}&offset=${offset}`
+      )
       const rows = (await res.json()) as RemoteRecord[]
       const fresh = rows.filter((r) => r.updated_at > (this.store.cloudUpdatedAt(r.kind, r.key) ?? -1))
       fresh.sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || a.updated_at - b.updated_at)
@@ -310,10 +317,11 @@ export class CloudSync {
           /* enregistrement illisible : ignoré, le reste passe */
         }
       }
-      const last = rows.at(-1)?.server_at
-      if (last && last !== since) this.store.updateSettings({ cloudLastPull: last })
-      if (rows.length < PAGE || !last || last === since) return applied
+      for (const r of rows) if (!newest || Date.parse(r.server_at) > Date.parse(newest)) newest = r.server_at
+      if (rows.length < this.pageSize) break
     }
+    if (newest && newest !== since) this.store.updateSettings({ cloudLastPull: newest })
+    return applied
   }
 
   /** Applique ici une version venue d'un autre appareil. */

@@ -81,10 +81,12 @@ function parseDate(s: string): number | undefined {
   return Number.isFinite(t) ? t : undefined
 }
 
+/** Adresse absolue, et seulement web : un flux piégé pourrait annoncer javascript:, file:, data:… */
 function absolutize(href: string | undefined, base?: string): string | undefined {
   if (!href) return undefined
   try {
-    return new URL(href, base).href
+    const u = new URL(href.trim(), base)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : undefined
   } catch {
     return undefined
   }
@@ -130,8 +132,9 @@ function mediaOf(it: Record<string, unknown>, base?: string): Pick<ParsedItem, '
     const type = (attr(e, 'type') ?? '').toLowerCase()
     const kind: MediaType | undefined =
       type.startsWith('audio/') || /\.(mp3|m4a|aac|ogg|opus|wav)(\?|$)/i.test(url ?? '') ? 'audio' : type.startsWith('video/') || /\.(mp4|m4v|mov|webm)(\?|$)/i.test(url ?? '') ? 'video' : undefined
-    if (url && kind) {
-      out.mediaUrl = absolutize(url, base)
+    const abs = kind && absolutize(url, base)
+    if (abs) {
+      out.mediaUrl = abs
       out.mediaType = kind
       break
     }
@@ -265,12 +268,12 @@ interface JsonFeedItem {
 }
 
 function parseJsonFeed(json: Record<string, unknown>, feedUrl: string): ParsedFeed {
-  const siteUrl = typeof json.home_page_url === 'string' ? json.home_page_url : undefined
+  const siteUrl = absolutize(typeof json.home_page_url === 'string' ? json.home_page_url : undefined, feedUrl)
   const items = Array.isArray(json.items) ? (json.items as JsonFeedItem[]) : []
   return {
     title: typeof json.title === 'string' ? json.title : feedUrl,
     siteUrl,
-    iconUrl: typeof json.icon === 'string' ? json.icon : typeof json.favicon === 'string' ? json.favicon : undefined,
+    iconUrl: absolutize(typeof json.icon === 'string' ? json.icon : typeof json.favicon === 'string' ? json.favicon : undefined, feedUrl),
     items: items.map((it) =>
       finishItem({
         guid: String(it.id ?? it.url ?? ''),
@@ -279,7 +282,7 @@ function parseJsonFeed(json: Record<string, unknown>, feedUrl: string): ParsedFe
         author: it.authors?.map((a) => a.name).filter(Boolean).join(', ') || it.author?.name,
         summary: it.summary,
         contentHtml: it.content_html ?? (it.content_text ? `<p>${it.content_text.replace(/</g, '&lt;')}</p>` : undefined),
-        imageUrl: it.image ?? it.banner_image,
+        imageUrl: absolutize(it.image ?? it.banner_image, siteUrl ?? feedUrl),
         publishedAt: parseDate(it.date_published ?? it.date_modified ?? ''),
         categories: Array.isArray(it.tags) ? it.tags.filter((x): x is string => typeof x === 'string').slice(0, 20) : undefined
       })

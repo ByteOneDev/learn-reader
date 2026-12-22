@@ -1,6 +1,9 @@
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { embedImages, MAX_IMAGE_BYTES } from '../src/main/offline'
-import { LearnCore } from '../src/main/core'
+import { LearnCore, stripEmbeddedImages } from '../src/main/core'
 import { openDatabase } from '../src/main/db'
 
 const PNG = Buffer.alloc(400, 7)
@@ -26,7 +29,8 @@ describe('lecture hors ligne', () => {
 
   it('prépare les articles gardés et ne réessaie pas en boucle une page inaccessible', async () => {
     const store = await openDatabase(null)
-    const core = new LearnCore(store, fakeFetch)
+    const offlineDir = join(mkdtempSync(join(tmpdir(), 'learn-off-')), 'offline')
+    const core = new LearnCore(store, fakeFetch, () => {}, '', offlineDir)
     const now = Date.now()
     store.insertSource({ id: 's', kind: 'rss', title: 'Revue', url: 'https://s.example/feed', createdAt: now })
     store.insertItems([
@@ -37,10 +41,15 @@ describe('lecture hors ligne', () => {
     store.updateItem('a', { later: true })
     store.updateItem('b', { favorite: true })
     expect(await core.prepareOffline()).toBe(1)
-    const a = store.getItem('a')!
+    const a = core.getItem('a')!
     expect(a.offlineAt).toBeGreaterThan(0)
     expect(a.fullHtml).toContain('Un long texte')
     expect(a.fullHtml).toContain('data:image/png;base64')
+    // La base ne garde que le texte : les images intégrées sont dans un fichier à part.
+    expect(store.getItem('a')!.fullHtml).toContain('Un long texte')
+    expect(store.getItem('a')!.fullHtml).not.toContain('data:image')
+    expect(readdirSync(offlineDir)).toEqual(['a.html'])
+    expect(store.search('long texte').items.map((x) => x.item.id)).toContain('a')
     expect(store.getItem('b')!.offlineAt).toBe(0)
     expect(store.getItem('c')!.offlineAt).toBeUndefined()
     expect(store.offlineQueue()).toHaveLength(0)
@@ -48,5 +57,25 @@ describe('lecture hors ligne', () => {
     store.updateSettings({ offline: false })
     store.updateItem('c', { bookmarked: true })
     expect(await core.prepareOffline()).toBe(0)
+  })
+
+  it('déplace hors de la base les images intégrées par la v0.15, et nettoie les fichiers orphelins', async () => {
+    const store = await openDatabase(null)
+    const offlineDir = join(mkdtempSync(join(tmpdir(), 'learn-off-')), 'offline')
+    const core = new LearnCore(store, async () => new Response('', { status: 404 }), () => {}, '', offlineDir)
+    const now = Date.now()
+    store.insertSource({ id: 's', kind: 'rss', title: 'Revue', url: 'https://s.example/feed', createdAt: now })
+    store.insertItems([{ id: 'old', sourceId: 's', guid: 'old', url: 'https://s.example/a', title: 'Ancien', publishedAt: now, fetchedAt: now }])
+    const img = `<img src="data:image/png;base64,${PNG.toString('base64')}" alt="">`
+    store.setOffline('old', `<p>Texte gardé</p>${img}<p>suite</p>`)
+    expect(core.moveOfflineImagesToFiles()).toBe(1)
+    expect(store.getItem('old')!.fullHtml).toBe('<p>Texte gardé</p><p>suite</p>')
+    expect(core.getItem('old')!.fullHtml).toContain('data:image/png')
+    expect(core.moveOfflineImagesToFiles()).toBe(0)
+    // L'article disparaît (purge, source supprimée) : sa version hors ligne aussi, au prochain rafraîchissement.
+    store.removeSource('s')
+    await core.refresh()
+    expect(existsSync(join(offlineDir, 'old.html'))).toBe(false)
+    expect(stripEmbeddedImages(`<p>a</p><img alt="x" src='data:image/gif;base64,AA'><img src="https://x/y.png">`)).toBe('<p>a</p><img src="https://x/y.png">')
   })
 })
