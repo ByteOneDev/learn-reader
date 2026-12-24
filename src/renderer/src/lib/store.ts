@@ -200,7 +200,15 @@ export const useApp = create<AppState>((set, get) => ({
     set({ loading: true })
     const offset = reset ? 0 : items.length
     if (view.type === 'board') return set({ loading: false })
-    const page = await api.listItems({ view, search, limit: PAGE, offset, unreadOnly: false, showHidden })
+    let page: Item[]
+    try {
+      page = await api.listItems({ view, search, limit: PAGE, offset, unreadOnly: false, showHidden })
+    } catch (e) {
+      // Sans ça, l'indicateur de chargement tournerait indéfiniment.
+      if (seq === loadSeq) set({ loading: false })
+      get().toast((e as Error).message, 'error')
+      return
+    }
     if (seq !== loadSeq) return
     // Page suivante : des articles arrivés entre-temps décalent la pagination ; on écarte les doublons.
     const known = reset ? null : new Set(get().items.map((i) => i.id))

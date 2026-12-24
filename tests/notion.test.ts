@@ -162,6 +162,20 @@ describe('synchronisation Notion', async () => {
     expect(fake.pages.get(r.pageId)!.properties.Type.select.name).toBe('pdf')
   })
 
+  it('une page illisible n’empêche pas de relever les autres', async () => {
+    const broken = store.getNotionState('i1')!.pageId
+    const pdfPage = store.getNotionState('pdf1')!.pageId
+    fake.unreadable.add(broken)
+    fake.touchPage(broken)
+    fake.pages.get(pdfPage)!.properties.Tags.multi_select = [{ name: 'Réseaux' }]
+    fake.touchPage(pdfPage)
+    await expect(notion.pull()).rejects.toThrow()
+    expect(store.getItem('pdf1')!.tags).toEqual(['Réseaux'])
+    // La relève reprendra la page en échec la prochaine fois.
+    fake.unreadable.clear()
+    await notion.pull()
+  })
+
   it('se déconnecte en oubliant le jeton', () => {
     notion.disconnect()
     expect(store.getSecret('notion')).toBeUndefined()

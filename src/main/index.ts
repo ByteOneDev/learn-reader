@@ -473,7 +473,19 @@ app.whenReady().then(async () => {
     cb({ requestHeaders: details.requestHeaders })
   })
 
-  const store = await openDatabase(join(app.getPath('userData'), 'learn.sqlite'))
+  const dbFile = join(app.getPath('userData'), 'learn.sqlite')
+  let store: Awaited<ReturnType<typeof openDatabase>>
+  try {
+    store = await openDatabase(dbFile)
+  } catch (e) {
+    // Base illisible (fichier abîmé, disque plein, droits) : un message clair plutôt qu'une app invisible.
+    dialog.showErrorBox(
+      'Learn ne peut pas ouvrir sa bibliothèque',
+      `${(e as Error).message}\n\nFichier : ${dbFile}\n\nRien n'a été modifié. Une copie de sécurité peut se trouver à côté (fichier .bak).`
+    )
+    app.quit()
+    return
+  }
   core = new LearnCore(store, webFetch, send, join(app.getPath('userData'), 'library'), join(app.getPath('userData'), 'offline'))
   try {
     core.moveOfflineImagesToFiles()

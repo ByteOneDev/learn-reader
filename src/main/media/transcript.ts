@@ -60,9 +60,13 @@ export function parseTranscript(body: string, contentType = ''): Cue[] {
   const t = body.trimStart()
   if (t.startsWith('{') || t.startsWith('[') || contentType.includes('json')) {
     const json = JSON.parse(t) as { segments?: JsonSegment[] } | JsonSegment[]
-    const segs = Array.isArray(json) ? json : json.segments ?? []
+    const segs: unknown[] = Array.isArray(json) ? json : Array.isArray(json?.segments) ? json.segments : []
+    // Fichiers produits par des outils variés : segments vides, horodatages en texte… on ne garde que l'exploitable.
+    const num = (v: unknown): number | undefined => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : undefined)
     return mergeCues(
-      segs.filter((s) => s.body?.trim()).map((s) => ({ start: s.startTime ?? 0, end: s.endTime, text: s.body!.trim(), speaker: s.speaker || undefined }))
+      segs
+        .filter((s): s is JsonSegment => !!s && typeof (s as JsonSegment).body === 'string' && !!(s as JsonSegment).body!.trim())
+        .map((s) => ({ start: num(s.startTime) ?? 0, end: num(s.endTime), text: s.body!.trim(), speaker: typeof s.speaker === 'string' && s.speaker ? s.speaker : undefined }))
     )
   }
   if (t.startsWith('WEBVTT') || /\d{2}:\d{2}[.,]\d{3}\s*-->/.test(t)) return mergeCues(fromTimed(t))
