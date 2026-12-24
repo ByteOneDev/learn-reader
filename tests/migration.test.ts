@@ -60,3 +60,14 @@ describe('mise à niveau d’une base existante', () => {
     again.close()
   })
 })
+
+describe('base abîmée', () => {
+  it('refuse de l’ouvrir sans la modifier (jamais remplacée par une base vide)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'learn-corrupt-'))
+    const file = join(dir, 'learn.sqlite')
+    const garbage = Buffer.from('Ceci n’est pas une base SQLite. '.repeat(200))
+    writeFileSync(file, garbage)
+    await expect(openDatabase(file)).rejects.toThrow()
+    expect(readFileSync(file)).toEqual(garbage)
+  })
+})

@@ -308,11 +308,14 @@ export class LearnCore {
     await pool(sources, CONCURRENCY, async (s) => {
       try {
         const { feed } = s.kind === 'youtube' ? await fetchYoutubeFeed(this.fetchFn, s.url, this.store.getSettings().youtubeApiKey) : await fetchFeed(this.fetchFn, s.url)
+        // Source supprimée pendant le téléchargement : rien à enregistrer.
+        if (!this.store.getSource(s.id)) return
         result.newItems += this.storeItems(s, feed.items)
         if (s.kind === 'youtube') result.newItems += await this.backfillYear(s)
         this.store.updateSource(s.id, { lastFetchedAt: Date.now(), error: undefined })
         if (!s.icon) void this.loadIcon(s, feed.iconUrl)
       } catch (e) {
+        if (!this.store.getSource(s.id)) return
         const error = (e as Error).message
         this.store.updateSource(s.id, { lastFetchedAt: Date.now(), error })
         result.errors.push({ sourceId: s.id, title: s.title, error })

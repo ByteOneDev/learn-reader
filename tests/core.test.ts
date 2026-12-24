@@ -7,7 +7,7 @@ import { LearnCore } from '../src/main/core'
 import { openDatabase } from '../src/main/db'
 import type { LearnEvent } from '../src/shared/types'
 
-// Intégration de bout en bout : vrai serveur HTTP local, vraie base SQLite (sql.js), vrai pipeline.
+// Intégration de bout en bout : vrai serveur HTTP local, vraie base SQLite, vrai pipeline.
 const fx = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 

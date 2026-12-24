@@ -21,6 +21,8 @@ export class FakeNotion {
   token = 'secret_test'
   requests: { method: string; path: string }[] = []
   rateLimitNext = 0
+  /** Pages dont le contenu n'est plus accessible (intégration retirée, page déplacée…). */
+  unreadable = new Set<string>()
   databases = new Map<string, Json>()
   pages = new Map<string, Json & { children: string[] }>()
   blocks = new Map<string, FakeBlock>()
@@ -96,7 +98,7 @@ export class FakeNotion {
     }
     if ((m = path.match(/^\/v1\/blocks\/([\w-]+)\/children$/))) {
       const parent = m[1]
-      if (!this.pages.has(parent) && !this.blocks.has(parent)) return [404, { code: 'object_not_found', message: 'Could not find block' }]
+      if ((!this.pages.has(parent) && !this.blocks.has(parent)) || this.unreadable.has(parent)) return [404, { code: 'object_not_found', message: 'Could not find block' }]
       if (method === 'GET') return [200, { object: 'list', results: this.childrenOf(parent).map((id) => this.blockJson(id)), has_more: false, next_cursor: null }]
       if (method === 'PATCH') {
         if ((body.children ?? []).length > 100) return [400, { code: 'validation_error', message: 'children too long' }]

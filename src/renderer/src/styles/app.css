@@ -4048,3 +4048,20 @@ kbd {
 .suggest-scroll.short {
   max-height: min(230px, 30vh);
 }
+
+/* Écran affiché si l'interface ne peut pas démarrer (au lieu d'une fenêtre blanche). */
+.boot-error {
+  max-width: 520px;
+  margin: 18vh auto 0;
+  padding: 0 24px;
+  font: 14px/1.5 system-ui, sans-serif;
+  color: #333;
+}
+.boot-error h1 { font-size: 20px; margin: 0 0 8px; }
+.boot-error p { color: #666; word-break: break-word; }
+.boot-error button { margin-top: 12px; padding: 6px 14px; border-radius: 8px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+@media (prefers-color-scheme: dark) {
+  .boot-error { color: #eee; }
+  .boot-error p { color: #aaa; }
+  .boot-error button { background: #2a2a2a; color: #eee; border-color: #444; }
+}

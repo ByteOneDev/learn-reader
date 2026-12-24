@@ -3,7 +3,7 @@ import type { LearnCore } from '../core'
 import type { SyncBase } from '../db'
 import type { FetchFn } from '../feeds/fetcher'
 import { threeWayMerge, type RemoteHighlight } from '../sync/merge'
-import { NotionClient, NotionError } from './client'
+import { NotionClient, NotionError, type NotionPage } from './client'
 import { blocksToNote, colorFromNotion, highlightToBlock, mdToRichText, NOTION_COLOR, noteToBlocks, notionId, richTextToMd, type NotionBlock, type RichText } from './convert'
 
 // Synchronisation avec Notion : une base « Learn » (une page par document), une citation par surlignage,
@@ -213,44 +213,58 @@ export class NotionSync {
     const since = s.notionLastPull ? new Date(s.notionLastPull - 120_000).toISOString() : undefined
     const pages = await c.queryDatabase(s.notionDatabaseId, since)
     const reports: NotionReport[] = []
+    let failure: unknown
+    // Page par page : une page illisible (intégration retirée, page déplacée…) n'arrête pas les autres.
     for (const page of pages) {
-      const itemId = richTextToMd(page.properties['Learn ID']?.rich_text).trim()
-      const state = itemId ? store.getNotionState(itemId) : undefined
-      const item = itemId ? store.getItem(itemId) : null
-      if (!state || !item || state.pageId !== page.id) continue
-
-      const byBlock = new Map(Object.entries(state.blocks).map(([hid, bid]) => [bid, hid]))
-      const remote = new Map<string, RemoteHighlight>()
-      for (const k of await c.children(page.id)) {
-        const hid = byBlock.get(k.id!)
-        if (!hid || hid === '_intro' || k.type !== 'quote') continue
-        const quote = k.quote as { color?: string }
-        remote.set(hid, { color: colorFromNotion(quote.color), note: k.has_children ? blocksToNote(await c.children(k.id!)) : '' })
-      }
-      const remoteTags = ((page.properties.Tags?.multi_select ?? []) as { name: string }[]).map((t) => t.name)
-      const merge = threeWayMerge(store.listHighlights(itemId), remote, state.base, { learn: item.tags, remote: remoteTags, known: store.allTags() }, 'Version modifiée dans Notion :')
-      for (const id of merge.removals) store.removeHighlight(id)
-      for (const { id, ...patch } of merge.patches) store.updateHighlight(id, patch)
-      if (merge.tags) store.updateItem(itemId, { tags: merge.tags })
-
-      // La nouvelle base est ce que contient Notion ; si Learn a davantage, on le renvoie.
-      // Les citations supprimées dans Notion perdent leur bloc : si Learn les garde, elles seront recréées.
-      const blocks = Object.fromEntries(Object.entries(state.blocks).filter(([hid]) => hid === '_intro' || remote.has(hid)))
-      const base: SyncBase = { tags: remoteTags, highlights: Object.fromEntries(remote) }
-      store.setNotionState({ ...state, blocks, base, syncedAt: Date.now() })
-      if (merge.needsPush) await this.pushItem(itemId)
-      else store.setNotionState({ ...state, blocks, base: this.core.syncSnapshot(itemId), syncedAt: Date.now() })
-
-      const report = { itemId, updated: merge.patches.length, removed: merge.removals.length, conflicts: merge.conflicts, tagsChanged: !!merge.tags }
-      if (report.updated || report.removed || report.tagsChanged) {
-        reports.push(report)
-        const parts = [report.updated && `${report.updated} modifié${report.updated > 1 ? 's' : ''}`, report.removed && `${report.removed} supprimé${report.removed > 1 ? 's' : ''}`, report.tagsChanged && 'tags']
-        this.emit({ type: 'highlights-changed', itemId, message: `Notion → Learn : ${parts.filter(Boolean).join(', ')}${report.conflicts ? ` · ${report.conflicts} conflit(s) conservé(s)` : ''}` })
+      try {
+        const report = await this.pullPage(c, page)
+        if (report) reports.push(report)
+      } catch (e) {
+        failure ??= e
       }
     }
-    store.updateSettings({ notionLastPull: started })
     if (reports.length) this.emit({ type: 'items-changed' })
+    // En cas d'échec, la date de relève n'avance pas : la page fautive sera reprise au prochain passage.
+    if (failure) throw failure
+    store.updateSettings({ notionLastPull: started })
     return reports
+  }
+
+  private async pullPage(c: NotionClient, page: NotionPage): Promise<NotionReport | null> {
+    const { store } = this.core
+    const itemId = richTextToMd(page.properties['Learn ID']?.rich_text).trim()
+    const state = itemId ? store.getNotionState(itemId) : undefined
+    const item = itemId ? store.getItem(itemId) : null
+    if (!state || !item || state.pageId !== page.id) return null
+
+    const byBlock = new Map(Object.entries(state.blocks).map(([hid, bid]) => [bid, hid]))
+    const remote = new Map<string, RemoteHighlight>()
+    for (const k of await c.children(page.id)) {
+      const hid = byBlock.get(k.id!)
+      if (!hid || hid === '_intro' || k.type !== 'quote') continue
+      const quote = k.quote as { color?: string }
+      remote.set(hid, { color: colorFromNotion(quote.color), note: k.has_children ? blocksToNote(await c.children(k.id!)) : '' })
+    }
+    const remoteTags = ((page.properties.Tags?.multi_select ?? []) as { name: string }[]).map((t) => t.name)
+    const merge = threeWayMerge(store.listHighlights(itemId), remote, state.base, { learn: item.tags, remote: remoteTags, known: store.allTags() }, 'Version modifiée dans Notion :')
+    for (const id of merge.removals) store.removeHighlight(id)
+    for (const { id, ...patch } of merge.patches) store.updateHighlight(id, patch)
+    if (merge.tags) store.updateItem(itemId, { tags: merge.tags })
+
+    // La nouvelle base est ce que contient Notion ; si Learn a davantage, on le renvoie.
+    // Les citations supprimées dans Notion perdent leur bloc : si Learn les garde, elles seront recréées.
+    const blocks = Object.fromEntries(Object.entries(state.blocks).filter(([hid]) => hid === '_intro' || remote.has(hid)))
+    const base: SyncBase = { tags: remoteTags, highlights: Object.fromEntries(remote) }
+    store.setNotionState({ ...state, blocks, base, syncedAt: Date.now() })
+    if (merge.needsPush) await this.pushItem(itemId)
+    else store.setNotionState({ ...state, blocks, base: this.core.syncSnapshot(itemId), syncedAt: Date.now() })
+
+    const report = { itemId, updated: merge.patches.length, removed: merge.removals.length, conflicts: merge.conflicts, tagsChanged: !!merge.tags }
+    if (report.updated || report.removed || report.tagsChanged) {
+      const parts = [report.updated && `${report.updated} modifié${report.updated > 1 ? 's' : ''}`, report.removed && `${report.removed} supprimé${report.removed > 1 ? 's' : ''}`, report.tagsChanged && 'tags']
+      this.emit({ type: 'highlights-changed', itemId, message: `Notion → Learn : ${parts.filter(Boolean).join(', ')}${report.conflicts ? ` · ${report.conflicts} conflit(s) conservé(s)` : ''}` })
+    }
+    return report.updated || report.removed || report.tagsChanged ? report : null
   }
 
   // ── Automatisation ────────────────────────────────────────────────────────
