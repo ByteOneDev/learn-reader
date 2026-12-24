@@ -92,6 +92,12 @@ try {
   await w.locator('.react-flow').waitFor({ timeout: 15_000 })
   await w.locator('.board-top button').filter({ hasText: /Note/ }).first().click()
   await w.locator('.react-flow__node').first().waitFor({ timeout: 5000 })
+  // On quitte aussitôt (avant la sauvegarde différée) : la note doit être enregistrée malgré tout.
+  await w.locator('.nav-row').filter({ hasText: /Board sans titre|Untitled board/ }).first().waitFor()
+  await w.locator('.nav-row').filter({ hasText: /Plus tard|Later/ }).first().click()
+  await w.waitForTimeout(800)
+  await w.locator('.nav-row').filter({ hasText: /Board sans titre|Untitled board/ }).first().click()
+  await w.locator('.react-flow__node').first().waitFor({ timeout: 5000 })
   step('mind map')
 
   // 4. Schéma Excalidraw (chargé à la demande, polices servies par l'app).

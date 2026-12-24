@@ -67,11 +67,14 @@ function samplePdf(): Uint8Array {
         return c
       })
       .join('')
-  const pages = [
+  const base = [
     ['Histoire des réseaux', 'Notes de lecture', '', 'Le télégraphe optique de Chappe relie Paris à Lille en 1794.', 'Les opérateurs relaient des signaux sans en connaître le sens.', 'Cette séparation entre transport et signification annonce', 'les couches des réseaux modernes.'],
     ['Chapitre 2', '', 'Le télégraphe électrique supplante le réseau optique au XIXe siècle.', 'Il est plus rapide et indifférent au brouillard.', 'Le code Morse devient le premier protocole de masse.'],
     ['Chapitre 3', '', 'ARPANET relie quatre universités en 1969.', 'La commutation de paquets découpe les messages en morceaux', 'qui voyagent chacun par leur propre chemin.']
   ]
+  // Tests de mémoire : « learn-mock-pdf-repeat » dans le localStorage produit un long PDF.
+  const repeat = Math.max(1, Math.min(200, Number(globalThis.localStorage?.getItem('learn-mock-pdf-repeat')) || 1))
+  const pages = Array.from({ length: repeat }, () => base).flat()
   const objs: string[] = []
   objs.push('<< /Type /Catalog /Pages 2 0 R >>')
   objs.push(`<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`)
@@ -469,7 +472,12 @@ export const mockApi: LearnAPI = {
   },
   importBooks: async () => delay({ added: [], failed: [] }),
   bookToc: async () => delay(bookToc),
-  bookChapter: async (_id, index) => delay({ ...chapters[index], count: chapters.length }, 120),
+  bookChapter: async (_id, index) => {
+    // Tests : « learn-mock-broken-chapter » simule un chapitre abîmé dans l'EPUB.
+    if (String(index) === globalThis.localStorage?.getItem('learn-mock-broken-chapter')) throw new Error('EPUB invalide : fichier manquant OEBPS/ch.xhtml')
+    if (!chapters[index]) throw new Error('Chapitre introuvable')
+    return delay({ ...chapters[index], count: chapters.length }, 120)
+  },
   readBookFile: async () => samplePdf(),
   savePosition: async (id, position, progress) => {
     const it = items.find((i) => i.id === id)

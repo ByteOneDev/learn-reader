@@ -29,7 +29,11 @@ interface PageProps {
   onClick(e: React.MouseEvent): void
 }
 
-/** Une page : rendue quand elle approche de l'écran, avec sa couche texte (sélectionnable et surlignable). */
+/**
+ * Une page : rendue quand elle approche de l'écran, avec sa couche texte (sélectionnable et surlignable),
+ * et libérée quand elle s'en éloigne. Sinon chaque page lue garde son image (une vingtaine de Mo en Retina) :
+ * parcourir un long PDF finissait par saturer la mémoire.
+ */
 const PdfPage = memo(function PdfPage({ doc, index, scale, size, highlights, root, onOrphans, onReady, onMouseUp, onClick }: PageProps) {
   const ref = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -41,7 +45,7 @@ const PdfPage = memo(function PdfPage({ doc, index, scale, size, highlights, roo
   useEffect(() => {
     const el = ref.current
     if (!el || !root) return
-    const io = new IntersectionObserver((e) => e[0].isIntersecting && setVisible(true), { root, rootMargin: '1200px 0px' })
+    const io = new IntersectionObserver((e) => setVisible(e[0].isIntersecting), { root, rootMargin: '1200px 0px' })
     io.observe(el)
     return () => io.disconnect()
   }, [root])
@@ -71,6 +75,18 @@ const PdfPage = memo(function PdfPage({ doc, index, scale, size, highlights, roo
       task?.cancel()
     }
   }, [doc, index, scale, visible])
+
+  // Page sortie de la zone de lecture : image et couche texte rendues à la mémoire.
+  useEffect(() => {
+    if (visible) return
+    const canvas = canvasRef.current
+    if (canvas && canvas.width) {
+      canvas.width = 0
+      canvas.height = 0
+    }
+    content.current = null
+    textRef.current?.replaceChildren()
+  }, [visible])
 
   // Couche texte reconstruite à chaque changement de surlignages : les <mark> sont posés dessus.
   useEffect(() => {
@@ -147,10 +163,15 @@ export default function PdfView({ item, highlights, scrollRef, navRef, onOrphans
         })
         const loaded = await task.promise
         if (!alive) return
+        // Tailles des pages, par lots en parallèle plutôt qu'une à une.
         const dims: { width: number; height: number }[] = []
-        for (let i = 1; i <= loaded.numPages; i++) {
-          const vp = (await loaded.getPage(i)).getViewport({ scale: 1 })
-          dims.push({ width: vp.width, height: vp.height })
+        for (let first = 1; first <= loaded.numPages; first += 50) {
+          const batch = Array.from({ length: Math.min(50, loaded.numPages - first + 1) }, (_, k) => loaded.getPage(first + k))
+          for (const page of await Promise.all(batch)) {
+            const vp = page.getViewport({ scale: 1 })
+            dims.push({ width: vp.width, height: vp.height })
+          }
+          if (!alive) return
         }
         if (!alive) return
         setSizes(dims)
