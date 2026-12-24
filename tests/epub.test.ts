@@ -1,3 +1,4 @@
+import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { Epub, resolvePath } from '../src/main/books/epub'
 import { makeEpub } from './fixtures/makeEpub'
@@ -47,6 +48,14 @@ describe('EPUB', () => {
     expect(html).toContain('href="https://fr.wikipedia.org/wiki/Chappe"')
     expect(html).not.toContain('<head>')
     expect(book.chapter(1).html).toContain('id="ch1~tcp"')
+  })
+
+  it('refuse une « bombe zip » sans tout décompresser', () => {
+    // Deux fichiers stockés qui se déclarent de 300 Mo chacun (en-têtes du répertoire central modifiés).
+    const zip = zipSync({ 'a.xhtml': new Uint8Array(64), 'b.xhtml': new Uint8Array(64) }, { level: 0 })
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
+    for (let i = 0; i < zip.length - 4; i++) if (view.getUint32(i, true) === 0x02014b50) view.setUint32(i + 24, 300 * 1024 * 1024, true)
+    expect(() => new Epub(zip)).toThrow(/trop volumineux/)
   })
 
   it('refuse un fichier qui n’est pas un EPUB', () => {

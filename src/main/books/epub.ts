@@ -8,6 +8,8 @@ import type { TocEntry } from '@shared/types'
 // mêmes thèmes, même système de surlignage que pour les articles.
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+// Taille décompressée maximale : un EPUB piégé (« bombe zip ») ne doit pas saturer la mémoire.
+const MAX_UNZIPPED_BYTES = 400 * 1024 * 1024
 
 const MIME: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -71,7 +73,14 @@ export class Epub {
   private opfPath: string
 
   constructor(data: Uint8Array) {
-    this.files = unzipSync(data)
+    let total = 0
+    this.files = unzipSync(data, {
+      filter: (f) => {
+        total += f.originalSize
+        if (total > MAX_UNZIPPED_BYTES) throw new Error('EPUB trop volumineux une fois décompressé (plus de 400 Mo)')
+        return true
+      }
+    })
     const container = this.text('META-INF/container.xml')
     const rootfile = container.match(/full-path=["']([^"']+)["']/)?.[1]
     if (!rootfile) throw new Error('EPUB invalide : container.xml sans rootfile')

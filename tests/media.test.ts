@@ -157,3 +157,13 @@ describe('sources médias dans Learn', async () => {
     expect(core.markdownFor(video.id)).toContain('### [1:05](https://youtu.be/abcdefghijk?t=65)')
   })
 })
+
+describe('transcription JSON atypique', () => {
+  it('ignore les segments inexploitables au lieu de planter', () => {
+    const body = JSON.stringify({ segments: [null, { body: 42 }, { startTime: '1.5', endTime: '3', body: ' Bonjour ' }, { body: '  ' }, { startTime: 4, body: 'Suite', speaker: 7 }] })
+    const cues = parseTranscript(body, 'application/json')
+    expect(cues.map((c) => c.text).join(' ')).toContain('Bonjour')
+    expect(cues[0].start).toBe(1.5)
+    expect(cues.every((c) => c.speaker === undefined)).toBe(true)
+  })
+})
