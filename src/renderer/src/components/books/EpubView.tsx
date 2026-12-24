@@ -17,7 +17,7 @@ export default function EpubView({ item, highlights, scrollRef, navRef, onOrphan
   const serif = useApp((s) => s.settings?.readerFont === 'serif')
   const start = useMemo(() => parsePosition(item.position), [item.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const [chapter, setChapter] = useState(start.chapter ?? 0)
-  const [data, setData] = useState<{ index: number; html: string; title?: string; count: number } | null>(null)
+  const [data, setData] = useState<{ index: number; html: string; title?: string; count: number; error?: string } | null>(null)
   const [toc, setToc] = useState<TocEntry[]>([])
   const [tocOpen, setTocOpen] = useState(false)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -40,7 +40,13 @@ export default function EpubView({ item, highlights, scrollRef, navRef, onOrphan
     api
       .bookChapter(item.id, chapter)
       .then((d) => alive && setData({ ...d, index: chapter }))
-      .catch((e: Error) => toast(e.message, 'error'))
+      .catch((e: Error) => {
+        if (!alive) return
+        // Chapitre abîmé : on l'indique à sa place. Garder l'ancien chapitre à l'écran ferait enregistrer
+        // les surlignages sur le mauvais chapitre (et un premier chapitre abîmé bloquait sur « Ouverture… »).
+        setData((d) => ({ index: chapter, html: '', count: d?.count ?? 0, error: e.message }))
+        toast(e.message, 'error')
+      })
     return () => {
       alive = false
     }
@@ -152,16 +158,20 @@ export default function EpubView({ item, highlights, scrollRef, navRef, onOrphan
               {item.author && <div className="book-head-author">{item.author}</div>}
             </div>
           )}
-          <ArticleContent
-            contentRef={contentRef}
-            html={html}
-            layer={layer}
-            highlights={layerHighlights}
-            serif={serif}
-            onOrphans={onOrphans}
-            onMouseUp={onMouseUp}
-            onClick={onContentClick}
-          />
+          {data.error ? (
+            <p className="book-error">{t.chapterUnreadable}</p>
+          ) : (
+            <ArticleContent
+              contentRef={contentRef}
+              html={html}
+              layer={layer}
+              highlights={layerHighlights}
+              serif={serif}
+              onOrphans={onOrphans}
+              onMouseUp={onMouseUp}
+              onClick={onContentClick}
+            />
+          )}
           <nav className="chapter-nav">
             <button className="btn" disabled={chapter === 0} onClick={() => void go(chapter - 1)}>
               <ChevronLeft size={16} /> {t.previous}

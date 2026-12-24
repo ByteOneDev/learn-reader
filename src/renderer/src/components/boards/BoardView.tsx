@@ -73,6 +73,7 @@ function Canvas({ board }: { board: Board }): React.JSX.Element {
   const [animating, setAnimating] = useState(false)
   const lastSaved = useRef('')
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pending = useRef<(() => void) | null>(null)
 
   // Chargement : on rafraîchit les citations depuis les surlignages actuels, et on repère ceux qui ont disparu.
   useEffect(() => {
@@ -113,20 +114,29 @@ function Canvas({ board }: { board: Board }): React.JSX.Element {
     const json = JSON.stringify(data)
     if (json === lastSaved.current) return
     if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => {
+    const write = (): void => {
+      saveTimer.current = null
+      pending.current = null
       lastSaved.current = json
       save({ data })
-    }, 500)
+    }
+    pending.current = write
+    saveTimer.current = setTimeout(write, 500)
   }, [nodes, edges, ready, save])
+  // En quittant le board, la dernière modification est enregistrée (elle était perdue si on changeait de vue
+  // dans la demi-seconde qui suivait).
   useEffect(
     () => () => {
       if (saveTimer.current) clearTimeout(saveTimer.current)
+      pending.current?.()
     },
     []
   )
 
   const flush = async (): Promise<void> => {
     if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = null
+    pending.current = null
     const data = fromFlow(flow.getNodes(), flow.getEdges())
     lastSaved.current = JSON.stringify(data)
     await api.saveBoard(board.id, { data, title, mode })

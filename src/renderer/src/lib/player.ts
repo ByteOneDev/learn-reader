@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Item } from '@shared/types'
 import { useApp } from './store'
+import { dictionaries } from './strings'
 
 // Lecteur audio unique, indépendant de l'écran affiché : l'épisode continue pendant qu'on lit autre chose.
 
@@ -46,6 +47,13 @@ function el(): HTMLAudioElement {
   })
   audio.addEventListener('durationchange', () => usePlayer.setState({ duration: Number.isFinite(audio!.duration) ? audio!.duration : 0 }))
   audio.addEventListener('play', () => usePlayer.setState({ playing: true }))
+  // Fichier introuvable, format illisible, connexion coupée : on le dit au lieu de rester muet.
+  audio.addEventListener('error', () => {
+    if (!audio!.getAttribute('src')) return // arrêt volontaire
+    usePlayer.setState({ playing: false })
+    const { settings, toast } = useApp.getState()
+    toast(dictionaries[settings?.language ?? 'fr'].audioUnavailable, 'error')
+  })
   audio.addEventListener('pause', () => {
     usePlayer.setState({ playing: false })
     save(true)
@@ -108,6 +116,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     save(true)
     el().pause()
     el().removeAttribute('src')
+    el().load() // interrompt le téléchargement de l'épisode
     set({ item: null, playing: false, time: 0, duration: 0 })
   }
 }))
