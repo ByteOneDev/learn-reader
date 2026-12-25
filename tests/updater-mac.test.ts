@@ -19,7 +19,9 @@ describe.skipIf(process.platform !== 'darwin' || !dmg)('mise à jour macOS (DMG 
       arch: process.arch,
       exePath: join(bundle, 'Contents', 'MacOS', 'Learn'),
       openPath: async () => '',
-      relaunch: () => (relaunched = true),
+      relaunch: () => {
+        relaunched = true
+      },
       quit: () => {}
     })
     ;(u as unknown as { file: string }).file = dmg!

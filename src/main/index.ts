@@ -84,6 +84,30 @@ function applyGlass(): void {
   win.setBackgroundColor(on ? '#00000000' : opaqueBackground())
 }
 
+// ── Fermeture sans perte ─────────────────────────────────────────────────
+// Boards, position de lecture ou d'écoute : l'interface enregistre avec un léger différé. Avant de fermer la
+// fenêtre (ou de relancer pour une mise à jour), on lui demande d'enregistrer ce qui attend encore.
+// Au plus 2 s : une interface bloquée n'empêche jamais de quitter.
+let flushSeq = 0
+// Fermeture demandée par « Quitter » (Cmd+Q, menu, mise à jour Windows) plutôt que par la fenêtre seule.
+let quitting = false
+const flushWaiters = new Map<number, () => void>()
+
+function flushRenderer(timeout = 2000): Promise<void> {
+  if (!win || win.isDestroyed() || win.webContents.isLoading()) return Promise.resolve()
+  const id = ++flushSeq
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      flushWaiters.delete(id)
+      resolve()
+    }
+    const timer = setTimeout(done, timeout)
+    flushWaiters.set(id, done)
+    send({ type: 'flush-request', id })
+  })
+}
+
 function createWindow(): void {
   const dark = nativeTheme.shouldUseDarkColors
   const glass = nativeGlassActive()
@@ -111,6 +135,21 @@ function createWindow(): void {
   })
 
   win.once('ready-to-show', () => win?.show())
+  let closing: 'no' | 'flushing' | 'yes' = 'no'
+  win.on('close', (e) => {
+    if (closing === 'yes') return
+    e.preventDefault()
+    if (closing === 'flushing') return // second clic pendant l'enregistrement
+    closing = 'flushing'
+    const w = win
+    void flushRenderer().then(() => {
+      closing = 'yes'
+      // Retenir la fermeture annule « Quitter » : on le relance une fois l'enregistrement fait
+      // (sinon, sur Mac, Cmd+Q fermait la fenêtre mais laissait l'app ouverte).
+      if (quitting) app.quit()
+      else if (w && !w.isDestroyed()) w.close()
+    })
+  })
   win.on('closed', () => {
     win = null
   })
@@ -308,6 +347,7 @@ function registerIpc(): void {
       core.store.savePosition(itemId, position, progress)
       cloud.touchItem(itemId)
     },
+    flushDone: (id: number) => flushWaiters.get(id)?.(),
     updateBook: (itemId: string, patch: { title?: string; author?: string; imageUrl?: string }) => core.store.updateItem(itemId, patch),
     readingBalance: (days: number) => core.store.readingBalance(days),
     transcript: (itemId: string) => core.transcript(itemId),
@@ -506,8 +546,10 @@ app.whenReady().then(async () => {
     arch: process.arch,
     exePath: app.getPath('exe'),
     openPath: (p) => shell.openPath(p),
-    relaunch: () => {
-      // app.exit ne passe pas par « before-quit » : on enregistre la base d'abord.
+    relaunch: async () => {
+      // app.exit ne passe ni par la fermeture de la fenêtre ni par « before-quit » : on enregistre d'abord
+      // ce que l'interface gardait en attente, puis la base.
+      await flushRenderer()
       sync?.stop()
       notion?.stop()
       core.store.flush()
@@ -558,6 +600,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  quitting = true
   cloud?.stop()
   sync?.stop()
   notion?.stop()

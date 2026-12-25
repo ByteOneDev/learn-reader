@@ -16,18 +16,24 @@ const errors = []
 let current = 'démarrage'
 const step = (msg) => console.log(`✓ ${msg}`)
 
-const app = await _electron.launch({
-  executablePath: electronPath,
-  args: [root, `--user-data-dir=${profile}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-  timeout: 60_000
-})
-try {
-  const w = await app.firstWindow()
+const launch = () =>
+  _electron.launch({
+    executablePath: electronPath,
+    args: [root, `--user-data-dir=${profile}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    timeout: 60_000
+  })
+const watch = (w) => {
   w.on('pageerror', (e) => errors.push(`Erreur de l'interface : ${e.message}`))
   w.on('console', (m) => {
     // Excalidraw tente aussi un CDN de secours pour ses polices, bloqué par la CSP : sans conséquence.
     if (m.type() === 'error' && !m.text().includes('esm.sh')) errors.push(`console.error : ${m.text()}`)
   })
+  return w
+}
+
+let app = await launch()
+try {
+  let w = watch(await app.firstWindow())
 
   // 1. L'interface s'affiche (un écran blanc = échec).
   await w.waitForFunction(() => (document.getElementById('root')?.children.length ?? 0) > 0, null, { timeout: 30_000 })
@@ -99,6 +105,24 @@ try {
   await w.locator('.nav-row').filter({ hasText: /Board sans titre|Untitled board/ }).first().click()
   await w.locator('.react-flow__node').first().waitFor({ timeout: 5000 })
   step('mind map')
+
+  // 3 ter. Fermeture sans perte : une note ajoutée juste avant « Quitter » est retrouvée au relancement,
+  //        et l'app se ferme vraiment.
+  current = 'fermeture sans perte'
+  const before = await w.locator('.react-flow__node').count()
+  await w.locator('.board-top button').filter({ hasText: /Note/ }).first().click()
+  await w.waitForFunction((n) => document.querySelectorAll('.react-flow__node').length > n, before)
+  const exited = new Promise((resolve) => app.process().once('exit', resolve))
+  await app.evaluate(({ app }) => app.quit())
+  await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('l’app ne s’est pas fermée')), 15_000))])
+  app = await launch()
+  w = watch(await app.firstWindow())
+  await w.locator('.nav-row').filter({ hasText: /Board sans titre|Untitled board/ }).first().click({ timeout: 30_000 })
+  await w.locator('.react-flow__node').first().waitFor({ timeout: 10_000 })
+  await w.waitForTimeout(500)
+  const after = await w.locator('.react-flow__node').count()
+  if (after !== before + 1) throw new Error(`${after} carte(s) au relancement, ${before + 1} attendue(s)`)
+  step('fermeture sans perte')
 
   // 4. Schéma Excalidraw (chargé à la demande, polices servies par l'app).
   current = 'schéma Excalidraw'
