@@ -101,7 +101,7 @@ describe.skipIf(process.platform === 'win32')('installation Linux (AppImage)', (
     process.env.APPIMAGE = target
     let relaunched = 0
     try {
-      const u = new Updater(fakeFetch(release(sha)), '0.13.0', () => {}, { ...opts, platform: 'linux', relaunch: () => relaunched++ })
+      const u = new Updater(fakeFetch(release(sha)), '0.13.0', () => {}, { ...opts, platform: 'linux', relaunch: () => void relaunched++ })
       await u.check(true)
       await Promise.all([u.install(), u.install()])
       expect(readFileSync(target)).toEqual(payload)

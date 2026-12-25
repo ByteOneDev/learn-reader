@@ -1,6 +1,7 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 import type { Highlight, Item } from '@shared/types'
 import { useApp } from '../../lib/store'
+import { onBeforeClose } from '../../lib/beforeClose'
 
 /** Ce que le lecteur peut demander à une vue de livre : aller à une couche (chapitre, page). */
 export interface BookNav {
@@ -39,21 +40,27 @@ export function usePositionSaver(itemId: string): (pos: Position, progress: numb
   const api = useApp((s) => s.api)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const last = useRef<{ pos: Position; progress: number } | null>(null)
-  const flush = (): void => {
+  const flush = (): Promise<void> | undefined => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
     if (!last.current) return
     const { pos, progress } = last.current
     last.current = null
-    void api.savePosition(itemId, JSON.stringify(pos), progress)
+    const saved = api.savePosition(itemId, JSON.stringify(pos), progress)
     // On met aussi la liste à jour, pour la barre de progression des cartes.
     useApp.setState((s) => ({ items: s.items.map((i) => (i.id === itemId ? { ...i, progress, position: JSON.stringify(pos) } : i)) }))
+    return saved
   }
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current)
-      flush()
-    },
-    [] // eslint-disable-line react-hooks/exhaustive-deps
-  )
+  const flushRef = useRef(flush)
+  flushRef.current = flush
+  useEffect(() => {
+    // Fermeture de l'app : la dernière position est enregistrée elle aussi.
+    const off = onBeforeClose(() => flushRef.current())
+    return () => {
+      off()
+      void flushRef.current()
+    }
+  }, [])
   return (pos, progress) => {
     last.current = { pos, progress }
     if (timer.current) clearTimeout(timer.current)

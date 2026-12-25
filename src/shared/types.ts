@@ -383,6 +383,8 @@ export interface ExportResult {
 
 export type LearnEvent =
   | { type: 'refresh-started' }
+  /** Fermeture imminente : l'interface enregistre ce qui attend encore, puis répond par flushDone(id). */
+  | { type: 'flush-request'; id: number }
   /** Thème système ou réglage « Réduire la transparence » modifié : l'effet verre natif a pu changer. */
   | { type: 'glass-changed' }
   | { type: 'update-status'; status: UpdateStatus }
@@ -431,6 +433,8 @@ export interface LearnAPI {
   bookChapter(itemId: string, index: number): Promise<{ html: string; title?: string; count: number }>
   readBookFile(itemId: string): Promise<Uint8Array>
   savePosition(itemId: string, position: string, progress: number): Promise<void>
+  /** Réponse à « flush-request » : tout ce qui attendait a été enregistré. */
+  flushDone(id: number): Promise<void>
   updateBook(itemId: string, patch: Partial<Pick<Item, 'title' | 'author' | 'imageUrl'>>): Promise<Item>
   readingBalance(days: number): Promise<ReadingBalance>
   /** Recherche de podcasts par nom (annuaire Apple Podcasts). */
@@ -489,6 +493,7 @@ export interface LearnAPI {
 /** Liste des méthodes invoquables, partagée par le preload et le processus principal. */
 export const API_METHODS = [
   'getSettings',
+  'flushDone',
   'updateSettings',
   'listSources',
   'resolveInput',

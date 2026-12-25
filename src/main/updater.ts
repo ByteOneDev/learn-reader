@@ -72,7 +72,7 @@ export class Updater {
     private readonly fetchFn: Fetch,
     private readonly current: string,
     private readonly emit: (s: UpdateStatus) => void,
-    private readonly opts: { platform: NodeJS.Platform; arch: string; exePath: string; openPath: (p: string) => Promise<string>; relaunch: () => void; quit: () => void }
+    private readonly opts: { platform: NodeJS.Platform; arch: string; exePath: string; openPath: (p: string) => Promise<string>; relaunch: () => void | Promise<void>; quit: () => void }
   ) {
     this.status.current = current
   }
@@ -198,7 +198,7 @@ export class Updater {
       copyFileSync(this.file, `${target}.new`)
       chmodSync(`${target}.new`, 0o755)
       renameSync(`${target}.new`, target)
-      this.opts.relaunch()
+      await this.opts.relaunch()
       return
     }
     // .deb : l'installeur du système demande le mot de passe administrateur.
@@ -233,6 +233,6 @@ export class Updater {
     }
     await run('xattr', ['-dr', 'com.apple.quarantine', bundle]).catch(() => undefined)
     if (existsSync(old)) rmSync(old, { recursive: true, force: true })
-    this.opts.relaunch()
+    await this.opts.relaunch()
   }
 }

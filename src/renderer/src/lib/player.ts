@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { Item } from '@shared/types'
 import { useApp } from './store'
 import { dictionaries } from './strings'
+import { onBeforeClose } from './beforeClose'
 
 // Lecteur audio unique, indépendant de l'écran affiché : l'épisode continue pendant qu'on lit autre chose.
 
@@ -26,14 +27,18 @@ let audio: HTMLAudioElement | null = null
 let lastSave = 0
 let lastTick = 0
 
-function save(force = false): void {
+function save(force = false): Promise<void> | undefined {
   const { item, time, duration } = usePlayer.getState()
   if (!item || (!force && Date.now() - lastSave < 5000)) return
   lastSave = Date.now()
   const progress = duration ? Math.min(1, time / duration) : 0
-  void useApp.getState().api.savePosition(item.id, JSON.stringify({ t: Math.floor(time) }), progress)
+  const saved = useApp.getState().api.savePosition(item.id, JSON.stringify({ t: Math.floor(time) }), progress)
   useApp.setState((s) => ({ items: s.items.map((i) => (i.id === item.id ? { ...i, progress } : i)) }))
+  return saved
 }
+
+// Fermeture de l'app pendant l'écoute : on reprendra à la seconde près.
+onBeforeClose(() => save(true))
 
 function el(): HTMLAudioElement {
   if (audio) return audio

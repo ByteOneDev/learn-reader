@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { UpdateStatus, NewSource, BoardMode, BoardSummary, Counts, Highlight, Item, LearnAPI, Settings, Source, View } from '@shared/types'
 import { dictionaries } from './strings'
+import { flushBeforeClose } from './beforeClose'
 
 export const PAGE = 80
 
@@ -151,6 +152,7 @@ export const useApp = create<AppState>((set, get) => ({
       }, wait)
     }
     api.onEvent((e) => {
+      if (e.type === 'flush-request') void flushBeforeClose().finally(() => api.flushDone(e.id))
       if (e.type === 'refresh-started') set({ refreshing: true })
       if (e.type === 'refresh-finished') set({ refreshing: false })
       if (e.type === 'highlights-changed') {

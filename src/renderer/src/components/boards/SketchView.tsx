@@ -13,6 +13,7 @@ import { useT } from '../../lib/i18n'
 import Popover from '../Popover'
 import HighlightPicker from './HighlightPicker'
 import DocPicker from './DocPicker'
+import { onBeforeClose } from '../../lib/beforeClose'
 
 // Board « Schéma » : un canevas Excalidraw. Les surlignages, extraits et documents y entrent comme des
 // cartes (rectangle + texte) qui portent un lien learn:// vers leur source ; le lien se suit en un clic.
@@ -121,12 +122,14 @@ export default function SketchView({ board }: { board: Board }): React.JSX.Eleme
   // En quittant le board, on enregistre ce qui attendait encore (le compteur de la barre latérale suit).
   const flushRef = useRef(flush)
   flushRef.current = flush
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Fermeture de l'app pendant que le dessin attendait d'être enregistré.
+    const off = onBeforeClose(() => (saveTimer.current ? flushRef.current() : undefined))
+    return () => {
+      off()
       if (saveTimer.current) void flushRef.current().then(() => useApp.getState().reloadBoards())
-    },
-    []
-  )
+    }
+  }, [])
 
   /** Place des cartes à droite du dessin (ou en haut à gauche s'il est vide) et les montre. */
   const insert = useCallback(

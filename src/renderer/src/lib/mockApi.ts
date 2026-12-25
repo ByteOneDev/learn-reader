@@ -478,6 +478,7 @@ export const mockApi: LearnAPI = {
     return delay({ ...chapters[index], count: chapters.length }, 120)
   },
   readBookFile: async () => samplePdf(),
+  flushDone: async () => {},
   savePosition: async (id, position, progress) => {
     const it = items.find((i) => i.id === id)
     if (it) Object.assign(it, { position, progress })
